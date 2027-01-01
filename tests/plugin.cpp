@@ -22,6 +22,21 @@ int main(int argc,char** argv){
     check(p.params().bypass && !p.presetModified(),"Preset changed bypass");
     set("bypass",0);set("autoGain",1);
     check(p.presetModified(),"Edit not reported");
+    for(const char* id:{"hpOn","lpOn","external","bypass","autoGain"}) {
+        auto* param=p.state.getParameter(id);
+        for(float on:{0.f,1.f}) {
+            param->setValueNotifyingHost(on);
+            juce::MemoryBlock saved;
+            p.getStateInformation(saved);
+            for(float between:{.2f,.8f}) {
+                param->setValueNotifyingHost(between);
+                check(param->getValue()==(between<.5f?0.f:1.f),"Switch between positions");
+                p.setStateInformation(saved.getData(),int(saved.getSize()));
+                check(param->getValue()==on,"Switch not restored");
+            }
+        }
+        param->setValueNotifyingHost(0);
+    }
     p.loadPreset(1);
     juce::MemoryBlock state;
     p.monitoring=true;

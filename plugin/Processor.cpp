@@ -21,11 +21,19 @@ juce::NormalisableRange<float> range(float lo, float hi, float interval = 0.0f) 
     if (lo>0 && hi/lo>=50) r.setSkewForCentre(std::sqrt(lo*hi));
     return r;
 }
+
+// Hosts may send a switch any value between 0 and 1. Report the position it takes:
+// JUCE would keep 0.2, see "off" on both sides and skip it when restoring a state.
+class Switch final : public juce::AudioParameterBool {
+public:
+    using juce::AudioParameterBool::AudioParameterBool;
+    float getValue() const override { return get() ? 1.0f : 0.0f; }
+};
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout Processor::createParameterLayout() {
     using APF = juce::AudioParameterFloat;
-    using APB = juce::AudioParameterBool;
+    using APB = Switch;
     using APC = juce::AudioParameterChoice;
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> p;
     p.push_back(std::make_unique<APC>(juce::ParameterID{"style", 1}, "Style", juce::StringArray{"VCA", "FET", "Optical", "Vari-Mu"}, 0));

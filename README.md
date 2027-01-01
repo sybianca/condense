@@ -46,7 +46,7 @@ Le test AU requiert l’accès au service AudioComponent de macOS. Pour compiler
 
 - Tests du moteur à 44,1, 48, 96 et 192 kHz, comparaison des blocs de 1 et 2 048 échantillons, transfert, liaison stéréo, parallèle, bypass, détection, gain automatique et reprise après un échantillon invalide.
 - Test du processeur JUCE, restauration d’état, side-chain mono sur piste stéréo, cadence des mesures et création de l’éditeur.
-- Chargement et traitement de blocs par les binaires AU et CLAP. VST3 validé avec pluginval au niveau 5.
+- Chargement et traitement de blocs par les binaires AU et CLAP. VST3 validé avec pluginval aux niveaux 5 et 10.
 - clap-validator a compté 32 réussites, 11 tests ignorés, aucun échec et un avertissement. L’adaptateur signale un succès pour un état aléatoire invalide. Le processeur ignore les données dépourvues de XML Condense valide.
 
 La calibration des quatre styles et de la compensation reste à évaluer à l’écoute. La validation sur chaque station audio et la notarisation restent ouvertes.
