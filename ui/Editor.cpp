@@ -367,7 +367,17 @@ private:
     void refresh() {
         const auto values = proc.params();
         const bool connected = proc.sideConnected();
-        preset.setSelectedId(proc.getCurrentProgram() + 1, dontSendNotification);
+        // A modified preset is shown as free text, which leaves no item selected: choosing
+        // its name in the menu then counts as a change and reloads it. Touch the box only
+        // when the title changes, or a refresh could discard a choice still being delivered.
+        const int current = proc.getCurrentProgram();
+        const bool modified = proc.presetModified();
+        const auto title = proc.getProgramName(current) + (modified ? String::fromUTF8(" · edited") : String{});
+        if (title != presetTitle) {
+            presetTitle = title;
+            if (modified) preset.setText(title, dontSendNotification);
+            else preset.setSelectedId(current + 1, dontSendNotification);
+        }
         for (int i = 0; i < 4; ++i) styles[i].setToggleState(i == values.style, dontSendNotification);
         internal.setToggleState(!values.external, dontSendNotification);
         external.setToggleState(values.external, dontSendNotification);
@@ -398,6 +408,7 @@ private:
     TextButton internal{"Internal"}, external{"External"}, listen{"Listen"}, autoGain{"Auto Gain"};
     ToggleButton hpOn{"HP"}, lpOn{"LP"};
     ComboBox preset;
+    String presetTitle;
     Slider hp, lp;
     std::array<TextButton, 4> styles;
     std::array<std::unique_ptr<Rotary>, 9> knobs;

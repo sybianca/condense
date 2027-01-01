@@ -19,7 +19,8 @@ public:
     Params params() const;
     bool popMeter(Meter& meter);
     bool sideConnected() const;
-    void loadPreset(int index);
+    void loadPreset(int index);  // Leaves Bypass alone, so presets can be compared.
+    bool presetModified() const; // True once a setting differs from the current preset.
 
     juce::AudioProcessorParameter* getBypassParameter() const override { return state.getParameter("bypass"); }
     void reset() override { engine.reset(); meterCountdown=0; pending={}; }

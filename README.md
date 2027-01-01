@@ -1,4 +1,4 @@
-# Condense 0.3.0
+# Condense 0.3.1
 
 [Comparaisons FET et Optical, mesures et WAV](docs/personnalite/README.md) · [Reprise Claude](REPRISE_CLAUDE.md)
 
@@ -14,13 +14,13 @@ Choisir **Drum Glue** sur une batterie. Descendre le seuil directement dans le g
 
 Les quatre styles conservent les réglages au changement. **VCA** et **FET** suivent les crêtes. **Optical** et **Vari-Mu** utilisent une moyenne quadratique. Optical garde une mémoire des passages soutenus. FET et Vari-Mu ajoutent une légère saturation dépendante de la réduction.
 
-**Mix** mélange en amplitude les voies directe et traitée. Auto Gain estime lentement une correction plafonnée à 12 dB et la maintient durant les silences. Makeup ajuste la voie traitée, Output règle le mélange. Bypass revient au direct en 5 ms.
+**Mix** mélange en amplitude les voies directe et traitée. Auto Gain estime une correction plafonnée à 12 dB, établie en une seconde environ puis lissée lentement. Il la maintient durant les silences et les arrêts de lecture. Makeup ajuste la voie traitée, Output règle le mélange. Bypass revient au direct en 5 ms et reste actif au changement de preset. La mention « edited » signale un preset retouché. Le choisir à nouveau dans le menu rétablit ses valeurs.
 
 Pour **Kick Duck**, router un signal vers le bus auxiliaire dans la station audio. L’indicateur de bus reflète son activation par l’hôte. Un bus activé peut rester silencieux. Les filtres HP et LP travaillent uniquement sur la détection. Maintenir Listen pour écouter le détecteur. L’écoute est momentanée et exclue de la sauvegarde.
 
 ## Binaires et installation manuelle
 
-Les bundles 0.3.0 sont dans `build/0.3.0/`. Les bundles 0.2.0 sont dans `build/0.2.0/`. Les versions 0.1.0 restent dans `build/Condense_artefacts/Release/`. Les identifiants sont communs. Charger une seule version à la fois. Copier le format souhaité dans le dossier utilisateur correspondant, puis relancer la détection dans la station audio.
+Les bundles 0.3.1 sont dans `build/0.3.1/`. Les bundles 0.3.0 sont dans `build/0.3.0/`. Les bundles 0.2.0 sont dans `build/0.2.0/`. Les versions 0.1.0 restent dans `build/Condense_artefacts/Release/`. Les identifiants sont communs. Charger une seule version à la fois. Copier le format souhaité dans le dossier utilisateur correspondant, puis relancer la détection dans la station audio.
 
 | Bundle | Destination |
 | --- | --- |
@@ -44,7 +44,7 @@ Le test AU requiert l’accès au service AudioComponent de macOS. Pour compiler
 
 ## Vérifications
 
-- Tests du moteur à 44,1, 48, 96 et 192 kHz, comparaison des blocs de 1 et 2 048 échantillons, transfert, liaison stéréo, parallèle, bypass, détection et gain automatique.
+- Tests du moteur à 44,1, 48, 96 et 192 kHz, comparaison des blocs de 1 et 2 048 échantillons, transfert, liaison stéréo, parallèle, bypass, détection, gain automatique et reprise après un échantillon invalide.
 - Test du processeur JUCE, restauration d’état, side-chain mono sur piste stéréo, cadence des mesures et création de l’éditeur.
 - Chargement et traitement de blocs par les binaires AU et CLAP. VST3 validé avec pluginval au niveau 5.
 - clap-validator a compté 32 réussites, 11 tests ignorés, aucun échec et un avertissement. L’adaptateur signale un succès pour un état aléatoire invalide. Le processeur ignore les données dépourvues de XML Condense valide.

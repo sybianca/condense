@@ -5,6 +5,16 @@ namespace condense {
 namespace {
 constexpr const char* stateType = "CONDENSE_STATE";
 constexpr const char* presetNames[] = {"Drum Glue", "Parallel Room", "Vocal Level", "Mix Bus", "Kick Duck", "Init"};
+constexpr std::array presetIds{"style","threshold","ratio","attack","release","knee","range","mix","makeup","output",
+                               "external","hpOn","lpOn","hp","lp","autoGain"};
+constexpr std::array<std::array<float, presetIds.size()>, 6> presetValues{{
+    {0,-18,4,10,150,6,60,100,0,0, 0,0,0,100,8000,0},
+    {1,-24,8,.2f,80,3,24,25,0,0,  0,0,0,100,8000,0},
+    {2,-22,3,12,250,9,10,100,0,0, 0,0,0,100,8000,0},
+    {3,-16,2,30,400,12,6,100,0,0, 0,0,0,100,8000,0},
+    {0,-24,4,2,120,3,12,100,0,0,  1,0,0,100,8000,0},
+    {0,-18,4,10,150,6,60,100,0,0, 0,0,0,100,8000,0}
+}};
 
 juce::NormalisableRange<float> range(float lo, float hi, float interval = 0.0f) {
     juce::NormalisableRange<float> r(lo, hi, interval);
@@ -148,23 +158,21 @@ const juce::String Processor::getProgramName(int i) { return i >= 0 && i < 6 ? p
 
 void Processor::loadPreset(int index) {
     index = juce::jlimit(0, 5, index);
-    static constexpr float values[6][10] = {
-        {0,-18,4,10,150,6,60,100,0,0},
-        {1,-24,8,.2f,80,3,24,25,0,0},
-        {2,-22,3,12,250,9,10,100,0,0},
-        {3,-16,2,30,400,12,6,100,0,0},
-        {0,-24,4,2,120,3,12,100,0,0},
-        {0,-18,4,10,150,6,60,100,0,0}
-    };
-    const char* ids[] = {"style","threshold","ratio","attack","release","knee","range","mix","makeup","output"};
-    auto set = [this](const char* id, float value) {
-        if (auto* param = state.getParameter(id)) param->setValueNotifyingHost(param->convertTo0to1(value));
-    };
-    const auto* v = values[index];
-    for (int i = 0; i < 10; ++i) set(ids[i], v[i]);
-    set("external", index == 4 ? 1 : 0); set("hpOn", 0); set("lpOn", 0);
-    set("hp", 100); set("lp", 8000); monitoring=false; set("bypass", 0); set("autoGain", 0);
+    monitoring=false;
+    for (size_t i = 0; i < presetIds.size(); ++i)
+        if (auto* param = state.getParameter(presetIds[i]))
+            param->setValueNotifyingHost(param->convertTo0to1(presetValues[static_cast<size_t>(index)][i]));
     presetIndex.store(index);
+}
+
+bool Processor::presetModified() const {
+    const auto& values = presetValues[static_cast<size_t>(presetIndex.load())];
+    for (size_t i = 0; i < presetIds.size(); ++i) {
+        const auto* param = state.getParameter(presetIds[i]);
+        // Compare in real units, below the finest parameter step (0.01).
+        if (param && std::abs(param->convertFrom0to1(param->getValue()) - values[i]) > .005f) return true;
+    }
+    return false;
 }
 
 void Processor::getStateInformation(juce::MemoryBlock& dest) {

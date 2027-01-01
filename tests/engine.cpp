@@ -3,6 +3,7 @@
 #include <cmath>
 #include <iostream>
 #include <cstdlib>
+#include <limits>
 #include <vector>
 using namespace condense;
 void check(bool pass,const char* name) {
@@ -70,5 +71,55 @@ int main(){
     p=Params{};p.range=2;rig.engine.reset();check(rig.run(p).gr<=2.001f,"range");
     p.bypass=true;p.output=12;rig.engine.reset();rig.run(p);
     check(rig.l.front()==.5f,"initial bypass");
+    // One bad sample must not outlive itself, in the programme or in the key.
+    for(float bad:{std::numeric_limits<float>::quiet_NaN(),std::numeric_limits<float>::infinity(),
+                   -std::numeric_limits<float>::infinity(),std::numeric_limits<float>::max()})
+        for(int style=0;style<4;++style) for(bool external:{false,true}) {
+            p=Params{};p.style=style;p.external=external;p.hpOn=p.lpOn=p.autoGain=true;p.hp=20;
+            Engine clean,hit; clean.prepare(48000);hit.prepare(48000);
+            float a=0,b=0,worst=0;
+            for(int i=0;i<48000*2;++i) {
+                const float x=.5f*float(std::sin(.0288*i));
+                a=b=x; float keyA=x,keyB=x;
+                if(i==24000) (external?keyB:b)=bad;
+                float* mainA=&a;float* mainB=&b;const float* sideA=&keyA;const float* sideB=&keyB;
+                clean.process(&mainA,1,&sideA,1,1,p);
+                hit.process(&mainB,1,&sideB,1,1,p);
+                if(i!=24000) check(std::isfinite(b),"finite after bad sample");
+                if(i>=48000*2-4800) worst=std::max(worst,std::abs(a-b));
+            }
+            const bool huge=bad==std::numeric_limits<float>::max();
+            check(huge || worst<.02f,"recovery after bad sample");
+        }
+    // Auto Gain on a steady 0.5 (-6 dB), 4.5 dB of reduction at a -12 dB threshold.
+    const auto autoParams=[](float threshold,bool on){
+        Params q;q.threshold=threshold;q.autoGain=on;return q;
+    };
+    const auto peak=[](const Rig& rig){float v=0;for(float x:rig.l)v=std::max(v,std::abs(x));return v;};
+    {
+        Rig a;
+        const float first=a.run(autoParams(-12,true)).autoDb;
+        for(int i=0;i<11;++i) a.run(autoParams(-12,true));
+        const float settled=a.run(autoParams(-12,true)).autoDb;
+        check(settled>3 && std::abs(first-settled)<.3f,"auto gain settles within one second");
+        const float level=a.l.back();
+        a.engine.reset();
+        a.run(autoParams(-12,true));
+        check(std::abs(20*std::log10(a.l.back()/level))<.05f,"auto gain survives reset");
+        a.engine.prepare(48000);
+        a.run(autoParams(-12,true));
+        check(std::abs(20*std::log10(a.l.back()/level))<.05f,"auto gain survives prepare");
+        a.engine.reset();
+        check(a.run(autoParams(0,true)).autoDb<.2f && peak(a)<.52f,"changed while stopped");
+    }
+    for(bool bypass:{false,true}) {
+        Rig a;
+        for(int i=0;i<6;++i) a.run(autoParams(-36,true));
+        auto idle=autoParams(0,bypass);idle.bypass=bypass;
+        // Blocks shorter than the 5 ms fade, then two seconds to measure the new settings.
+        for(int i=0;i<2;++i) a.run(idle,.5f,.75f,16);
+        a.run(autoParams(0,true));
+        check(peak(a)<.53f,"no stale auto gain jump");
+    }
     std::cout<<"Engine checks passed\n";
 }

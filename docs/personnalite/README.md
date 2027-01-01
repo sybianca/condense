@@ -40,11 +40,11 @@ Le début du retour est plus rapide et la fin plus lente. Sur une voix dense, v�
 
 ## Reproduction depuis la racine du dépôt
 
-Le correctif inverse ci-dessous s’applique uniquement à une copie du moteur 0.3.0. Pour les mesures de 0.2.0, compiler les tests fet.cpp et optical.cpp avec le même moteur temporaire et la définition −DBASELINE. Les mesures de 0.3.0 sont disponibles via les exécutables fet_test et optical_test du build CMake.
+Le correctif inverse ci-dessous s’applique uniquement au moteur 0.3.0 d’origine, extrait ici du commit d4eb1fb. Les corrections suivantes du moteur ne changent pas le rendu des styles. Pour les mesures de 0.2.0, compiler les tests fet.cpp et optical.cpp avec le même moteur temporaire et la définition −DBASELINE. Les mesures de 0.3.0 sont disponibles via les exécutables fet_test et optical_test du build CMake.
 
 ```sh
 tmp=$(mktemp -d)
-cp -R engine "$tmp/"
+git archive d4eb1fb engine | tar -x -C "$tmp"
 patch -R -p0 -d "$tmp" < docs/personnalite/phase2.patch
 c++ -std=c++20 -O3 -I"$tmp/engine" tests/render.cpp "$tmp/engine/Engine.cpp" -o "$tmp/old"
 c++ -std=c++20 -O3 -Iengine tests/render.cpp engine/Engine.cpp -o "$tmp/new"

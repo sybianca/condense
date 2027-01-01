@@ -46,6 +46,15 @@ double fetResidual(double x, double previous) noexcept {
     return (primitive(x)-primitive(previous))/delta-midpoint;
 }
 float lerp(float a,float b,float t) noexcept { return a+(b-a)*t; }
+// One NaN or infinity would stay in the filters and averages for ever. The +120 dB
+// limit is out of reach of real signals, which pass through unchanged.
+float sane(float x) noexcept { return std::isfinite(x) ? clampf(x,-1.e6f,1.e6f) : 0.f; }
+bool sameReduction(const Params& a,const Params& b) noexcept {
+    return a.style==b.style && a.threshold==b.threshold && a.ratio==b.ratio
+        && a.attack==b.attack && a.release==b.release && a.knee==b.knee && a.range==b.range
+        && a.external==b.external && a.hpOn==b.hpOn && a.lpOn==b.lpOn
+        && (!a.hpOn || a.hp==b.hp) && (!a.lpOn || a.lp==b.lp);
+}
 }
 
 float reduction(const Params& p, float db) noexcept { return transfer(p, db); }
@@ -75,11 +84,16 @@ void Engine::prepare(double sampleRate) noexcept {
     reset();
 }
 void Engine::reset() noexcept {
-    hp_={}; lp_={}; dryPower_=wetPower_=0;
+    hp_={}; lp_={};
     channel_={}; smoothed_=Params{}; initialized_=false;
     opticalMix_=fetMix_=0;
     bypassMix_=listenMix_=autoMix_=colour_=0;
-    power_=envelope_=opticalSlow_=autoDb_=0;
+    power_=envelope_=opticalSlow_=0;
+}
+
+void Engine::restartEstimate(const Params& p) noexcept {
+    dryPower_=wetPower_=autoDb_=autoAge_=0;
+    estimated_=p;
 }
 
 Meter Engine::process(float* const* audio, int channels, const float* const* side,
@@ -93,6 +107,8 @@ Meter Engine::process(float* const* audio, int channels, const float* const* sid
         smoothed_=target;
         opticalMix_=target.style==2; fetMix_=target.style==1;
         bypassMix_=target.bypass; listenMix_=listen; autoMix_=target.autoGain; colour_=drive;
+        // Settings changed while stopped: the previous estimate no longer applies.
+        if(!sameReduction(estimated_,target)) restartEstimate(target);
         initialized_=true;
     }
     const float step=float(1.0/(.005*sampleRate_));
@@ -101,6 +117,7 @@ Meter Engine::process(float* const* audio, int channels, const float* const* sid
     const double chargeStep=-std::expm1(-1.0/(.35*sampleRate_));
     const double autoStep=-std::expm1(-1.0/(2*sampleRate_));
     const auto ramp=[step](float& x,float goal) { x+=clampf(goal-x,-step,step); };
+    bool changed=!sameReduction(estimated_,target), measured=false;
     float peakIn=0,peakOut=0,peakDet=0,peakGr=0;
     auto& p=smoothed_;
     p.style=target.style; p.hpOn=target.hpOn; p.lpOn=target.lpOn;
@@ -115,14 +132,21 @@ Meter Engine::process(float* const* audio, int channels, const float* const* sid
         smooth(p.mix,target.mix); smooth(p.makeup,target.makeup); smooth(p.output,target.output);
         smooth(p.hp,target.hp); smooth(p.lp,target.lp); smooth(colour_,drive);
         ramp(bypassMix_,target.bypass); ramp(listenMix_,listen); ramp(autoMix_,target.autoGain);
+        // Measure new settings afresh, but only while the correction is inaudible.
+        if(changed && ((!target.autoGain && autoMix_<=0) || (target.bypass && bypassMix_>=1))) {
+            restartEstimate(target); changed=false;
+        }
         float inputPeak=0, keyPeak=0, det[2]{};
-        for(int c=0;c<channels;++c) inputPeak=std::max(inputPeak,std::abs(audio[c][i]));
+        for(int c=0;c<channels;++c) {
+            audio[c][i]=sane(audio[c][i]);
+            inputPeak=std::max(inputPeak,std::abs(audio[c][i]));
+        }
         // A stereo key can drive a mono track. A mono key is mirrored for stereo monitoring.
         const int keys=target.external ? std::clamp(sideChannels,1,2) : channels;
         if(p.hpOn) hp_.tune(p.hp,sampleRate_,true);
         if(p.lpOn) lp_.tune(p.lp,sampleRate_,false);
         for(int c=0;c<keys;++c){
-            const float key=target.external ? (side && c<sideChannels && side[c] ? side[c][i] : 0.f) : audio[c][i];
+            const float key=target.external ? (side && c<sideChannels && side[c] ? sane(side[c][i]) : 0.f) : audio[c][i];
             auto& state=channel_[c];
             det[c]=key;
             if(p.hpOn) det[c]=hp_.tick(det[c],state.hp); else state.hp={};
@@ -152,14 +176,22 @@ Meter Engine::process(float* const* audio, int channels, const float* const* sid
         const float gr=float(envelope_)+.58f*opticalMix_*tail;
         // Estimate energy lost on the wet path before manual gain and Mix.
         // Freeze both accumulators and the correction while the programme is silent.
+        // Keep estimating while Auto Gain is off or bypassed: a frozen estimate would
+        // come back as a gain jump. The averaging window starts at about a third of the
+        // elapsed time and widens to 2 s, so a new estimate settles within a second.
         const float attenuation=dbToAmp(-gr);
-        if(target.autoGain && !target.bypass && inputPeak>.00031623f) {
+        if(inputPeak>.00031623f) {
+            measured=true;
             double energy=0;
             for(int c=0;c<channels;++c) energy+=double(audio[c][i])*audio[c][i];
-            dryPower_+=(energy-dryPower_)*autoStep;
-            wetPower_+=(energy*attenuation*attenuation-wetPower_)*autoStep;
+            energy=std::min(energy,16.); // A glitch must not dominate the average for minutes.
+            const double elapsed=1/sampleRate_;
+            const double settle=std::max(autoStep,std::min(1.,3*elapsed/(autoAge_+.1)));
+            autoAge_=std::min(autoAge_+elapsed,10.);
+            dryPower_+=(energy-dryPower_)*settle;
+            wetPower_+=(energy*attenuation*attenuation-wetPower_)*settle;
             const double correction=10*std::log10(dryPower_/std::max(wetPower_,1e-20));
-            autoDb_+=(std::clamp(correction,0.,12.)-autoDb_)*autoStep;
+            autoDb_+=(std::clamp(correction,0.,12.)-autoDb_)*settle;
         }
         const float gain=attenuation*dbToAmp(float(autoDb_)*autoMix_+p.makeup);
         const float outGain=dbToAmp(p.output);
@@ -182,6 +214,8 @@ Meter Engine::process(float* const* audio, int channels, const float* const* sid
         }
         peakIn=std::max(peakIn,inputPeak); peakDet=std::max(peakDet,keyPeak); peakGr=std::max(peakGr,gr);
     }
+    // Off or bypassed, a change stays pending until the estimate restarts.
+    if(measured && target.autoGain && !target.bypass) estimated_=target;
     const auto db=[](float v){return std::max(kFloorDb,ampToDb(v));};
     return {db(peakIn),db(peakDet),target.bypass?0.f:peakGr,db(peakOut),
             target.autoGain&&!target.bypass?float(autoDb_):0.f};

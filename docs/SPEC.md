@@ -26,7 +26,7 @@ La chaîne latérale n’altère que le détecteur, jamais l’audio traité. HP
 | Knee | 0 à 24 dB | 6 dB | Largeur de transition douce autour du seuil. |
 | Range | 0 à 60 dB | 60 dB | Plafond de réduction. 0 dB désactive la compression. |
 | Mix | 0 à 100 % | 100 % | Mélange direct/traité linéaire en amplitude. |
-| Auto Gain | Arrêt / marche | Arrêt | Rapport des énergies directe et atténuée, avant coloration et Makeup. Double lissage de 2 s, plafond de 12 dB. Ajout affiché avant Mix. Gel pendant silences, sans effacer le ducking ni les variations musicales. |
+| Auto Gain | Arrêt / marche | Arrêt | Rapport des énergies directe et atténuée, avant coloration et Makeup. Double lissage dont la fenêtre s’élargit jusqu’à 2 s, plafond de 12 dB. L’estimation continue quand Auto Gain est coupé ou en bypass, et repart des nouveaux réglages s’ils changent pendant ce temps. Elle est conservée à l’arrêt de la lecture. Ajout affiché avant Mix. Gel pendant silences, sans effacer le ducking ni les variations musicales. |
 | Makeup | −18 à +18 dB | 0 dB | Gain manuel de la voie traitée, après compensation Auto Gain. |
 | Output | −18 à +18 dB | 0 dB | Gain final après mélange. Exclu du bypass. |
 | Side Chain source | Internal / External | Internal | En External, absence de bus signalée explicitement. Aucune substitution automatique. État « connecté, silencieux » séparé si l’hôte le fournit. |

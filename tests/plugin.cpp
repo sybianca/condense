@@ -13,6 +13,15 @@ int main(int argc,char** argv){
         p.loadPreset(i);
         check(p.getCurrentProgram()==i,"Preset mismatch");
     }
+    const auto set=[&p](const char* id,float value){
+        auto* param=p.state.getParameter(id);
+        param->setValueNotifyingHost(param->convertTo0to1(value));
+    };
+    for(int i=0;i<6;i++) { p.loadPreset(i); check(!p.presetModified(),"Preset reported as edited"); }
+    set("bypass",1);p.loadPreset(2);
+    check(p.params().bypass && !p.presetModified(),"Preset changed bypass");
+    set("bypass",0);set("autoGain",1);
+    check(p.presetModified(),"Edit not reported");
     p.loadPreset(1);
     juce::MemoryBlock state;
     p.monitoring=true;
@@ -39,6 +48,21 @@ int main(int argc,char** argv){
     p.loadPreset(0);
     std::unique_ptr<juce::AudioProcessorEditor> editor(p.createEditor());
     check(editor && editor->getWidth()==1000,"Editor layout");
+    {
+        juce::ComboBox* box=nullptr;
+        for(auto* c:editor->getChildren()) if(auto* found=dynamic_cast<juce::ComboBox*>(c)) box=found;
+        check(box && box->getText()=="Drum Glue","Preset title");
+        // Repeated: one call may serve the scope timer and leave the editor timer pending.
+        const auto tick=[]{ for(int i=0;i<4;++i) { juce::Thread::sleep(40); juce::Timer::callPendingTimersSynchronously(); } };
+        set("threshold",-40);tick();
+        check(box->getText().endsWith("edited"),"Edited title");
+        box->setSelectedId(1,juce::sendNotificationSync); // What choosing it in the menu does.
+        check(p.params().threshold==-18 && box->getText()=="Drum Glue","Reload current preset");
+        set("threshold",-40);tick();
+        box->setSelectedId(1,juce::sendNotificationAsync);tick();
+        check(box->getSelectedId()==1,"Refresh discarded a pending choice");
+        p.loadPreset(0);tick();
+    }
     if(argc>1) {
         juce::AudioBuffer<float> signal(3,480);
         for(int i=0;i<400;++i) {

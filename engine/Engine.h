@@ -11,9 +11,12 @@ float reduction(const Params&, float db) noexcept;
 class Engine {
 public:
  void prepare(double sampleRate) noexcept;
+ // Clears the audio state. The Auto Gain estimate survives, so a render started
+ // after a transport stop or a new prepare matches what was playing before.
  void reset() noexcept;
  Meter process(float* const* audio,int channels,const float* const* side,int sideChannels,int samples,const Params&) noexcept;
 private:
+ void restartEstimate(const Params&) noexcept;
  struct BiquadState { double z1=0, z2=0; };
  struct ChannelState {
   BiquadState hp{}, lp{};
@@ -26,13 +29,15 @@ private:
   float tick(float x,BiquadState&) const noexcept;
  };
  Filter hp_,lp_;
- double dryPower_=0,wetPower_=0;
+ double dryPower_=0,wetPower_=0; // Auto Gain energies.
  std::array<ChannelState,2> channel_{};
  double sampleRate_=44100.0;
  Params smoothed_{};
  bool initialized_=false;
  float bypassMix_=0, opticalMix_=0, fetMix_=0;
  float listenMix_=0,autoMix_=0,colour_=0;
- double power_=0, envelope_=0, opticalSlow_=0, autoDb_=0;
+ double power_=0, envelope_=0, opticalSlow_=0;
+ double autoDb_=0, autoAge_=0; // Correction in dB, seconds of programme behind it.
+ Params estimated_{};          // Settings the Auto Gain estimate was measured with.
 };
 }
