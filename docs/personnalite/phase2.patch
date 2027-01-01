@@ -1,0 +1,115 @@
+--- engine/Engine.cpp	2027-01-01 11:17:19
++++ engine/Engine.cpp	2027-01-01 11:18:06
+@@ -32,6 +32,19 @@
+     } else if (over>=knee*0.5f || knee==0) gr=std::max(0.0f,over)*slope;
+     return clampf(gr,0,clampf(p.range,0,60));
+ }
++// First-order antiderivative averaging on the nonlinear residual only.
++// The dry path and linear part of the wet signal remain sample aligned.
++double fetResidual(double x, double previous) noexcept {
++    const double midpoint=(x+previous)*.5;
++    const double delta=x-previous;
++    if(std::abs(delta)<1.e-5)
++        return .5*std::tanh(2*midpoint)-midpoint;
++    const auto primitive=[](double v) {
++        const double a=2*std::abs(v);
++        return .25*(a+std::log1p(std::exp(-2*a)));
++    };
++    return (primitive(x)-primitive(previous))/delta-midpoint;
++}
+ float lerp(float a,float b,float t) noexcept { return a+(b-a)*t; }
+ }
+ 
+@@ -64,8 +77,9 @@
+ void Engine::reset() noexcept {
+     hp_={}; lp_={}; dryPower_=wetPower_=0;
+     channel_={}; smoothed_=Params{}; initialized_=false;
++    opticalMix_=fetMix_=0;
+     bypassMix_=listenMix_=autoMix_=colour_=0;
+-    power_=envelope_=memory_=autoDb_=0;
++    power_=envelope_=opticalSlow_=autoDb_=0;
+ }
+ 
+ Meter Engine::process(float* const* audio, int channels, const float* const* side,
+@@ -77,13 +91,14 @@
+     const float drive=target.style==1 ? .085f : (target.style==3 ? .025f : 0.f);
+     if (!initialized_) {
+         smoothed_=target;
++        opticalMix_=target.style==2; fetMix_=target.style==1;
+         bypassMix_=target.bypass; listenMix_=listen; autoMix_=target.autoGain; colour_=drive;
+         initialized_=true;
+     }
+     const float step=float(1.0/(.005*sampleRate_));
+     const float smoothing=1-coeff(8,sampleRate_);
+     const double rmsStep=-std::expm1(-1.0/(.012*sampleRate_));
+-    const double memoryStep=-std::expm1(-1.0/(.45*sampleRate_));
++    const double chargeStep=-std::expm1(-1.0/(.35*sampleRate_));
+     const double autoStep=-std::expm1(-1.0/(2*sampleRate_));
+     const auto ramp=[step](float& x,float goal) { x+=clampf(goal-x,-step,step); };
+     float peakIn=0,peakOut=0,peakDet=0,peakGr=0;
+@@ -118,18 +133,23 @@
+         power_+=(double(keyPeak)*keyPeak-power_)*rmsStep;
+         const float level=p.style>=2 ? float(std::sqrt(power_)) : keyPeak;
+         const float wanted=transfer(p,ampToDb(level));
+-        memory_+=(wanted-memory_)*memoryStep;
++        // The slow cell charges over sustained passages and discharges over
++        // several release periods. Keep it warm across style changes.
++        const double slowStep=wanted>opticalSlow_ ? chargeStep : 1-coeff(6*p.release,sampleRate_);
++        opticalSlow_+=(wanted-opticalSlow_)*slowStep;
++        ramp(opticalMix_,p.style==2);
++        ramp(fetMix_,p.style==1);
+         float attack=p.attack,release=p.release;
+         if(p.style==1){
+-            attack*=.35f;
++            attack=.016f+.20f*attack;
+             release*=.62f*(1.f+std::min(1.f,float(envelope_/18))*.35f);
+         } else if(p.style==2){
+-            attack*=1.8f;
+-            // Fast initial recovery gives way to a tail after sustained compression.
+-            release*=1.2f+std::min(3.f,float(memory_/(1+envelope_*.35)));
++            attack*=1.2f;
++            release*=.65f;
+         } else if(p.style==3){ attack*=1.35f; release*=1.35f; }
+         envelope_+=(wanted-envelope_)*(1-coeff(wanted>envelope_?attack:release,sampleRate_));
+-        const float gr=float(envelope_);
++        const float tail=float(std::max(0.,opticalSlow_-envelope_));
++        const float gr=float(envelope_)+.58f*opticalMix_*tail;
+         // Estimate energy lost on the wet path before manual gain and Mix.
+         // Freeze both accumulators and the correction while the programme is silent.
+         const float attenuation=dbToAmp(-gr);
+@@ -146,7 +166,13 @@
+         const float amount=colour_*clampf(gr/12,0,1);
+         for(int c=0;c<channels;++c){
+             const float dry=audio[c][i];
+-            const float colored=amount>0 ? lerp(dry,std::tanh(2*dry)*.5f,amount) : dry;
++            float colored=dry;
++            if(amount>0) {
++                const float direct=fetMix_<1 ? .5f*std::tanh(2*dry)-dry : 0.f;
++                const float averaged=fetMix_>0 ? float(fetResidual(dry,channel_[c].previous)) : 0.f;
++                colored+=amount*lerp(direct,averaged,fetMix_);
++            }
++            channel_[c].previous=dry;
+             const float processed=lerp(dry,colored*gain,p.mix*.01f)*outGain;
+             const float monitor=channels==1 && keys==2 ? .5f*(det[0]+det[1]) : det[c];
+             const float signal=lerp(processed,monitor,listenMix_);
+--- engine/Engine.h	2027-01-01 11:17:19
++++ engine/Engine.h	2027-01-01 11:18:06
+@@ -17,6 +17,7 @@
+  struct BiquadState { double z1=0, z2=0; };
+  struct ChannelState {
+   BiquadState hp{}, lp{};
++  double previous=0;
+ 
+  };
+  struct Filter {
+@@ -30,8 +31,8 @@
+  double sampleRate_=44100.0;
+  Params smoothed_{};
+  bool initialized_=false;
+- float bypassMix_=0;
++ float bypassMix_=0, opticalMix_=0, fetMix_=0;
+  float listenMix_=0,autoMix_=0,colour_=0;
+- double power_=0, envelope_=0, memory_=0, autoDb_=0;
++ double power_=0, envelope_=0, opticalSlow_=0, autoDb_=0;
+ };
+ }

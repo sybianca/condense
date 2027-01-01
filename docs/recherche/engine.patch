@@ -1,0 +1,139 @@
+--- engine/Engine.cpp	2027-01-01 11:09:59
++++ engine/Engine.cpp	2027-01-01 11:11:12
+@@ -13,33 +13,18 @@
+     const float samplesMs = std::max(0.01f, ms) * static_cast<float>(sr * 0.001);
+     return std::exp(-1.0f / samplesMs);
+ }
+-float onePole(float x, float& z, float a) noexcept { z = (1.0f-a)*x + a*z; return z; }
+-template<class S> float highpass(float x, S& s, float a) noexcept {
+-    const float y=a*(s.z1+x-s.z2); s.z1=y; s.z2=x; return y;
+-}
+-// Two cascaded first-order sections give a stable 12 dB/oct detector filter.
+-template<class S> float detectorFilter(float x, S& s, const Params& p, double sr) noexcept {
+-    if (p.hpOn) {
+-        const float a = std::exp(-2.0f * 3.14159265f * clampf(p.hp,20,2000) / static_cast<float>(sr));
+-        x=highpass(x,s.hp1,a); x=highpass(x,s.hp2,a);
+-    } else { s.hp1={}; s.hp2={}; }
+-    if (p.lpOn) {
+-        const float a = std::exp(-2.0f * 3.14159265f * clampf(p.lp,1000,20000) / static_cast<float>(sr));
+-        x=onePole(x,s.lp1.z1,a); x=onePole(x,s.lp2.z1,a);
+-    } else { s.lp1={}; s.lp2={}; }
+-    return x;
+-}
+-float ratioAt(const Params& p, float over) noexcept {
+-    const float ratio=clampf(p.ratio,1,20);
+-    if (p.style==3) return 1.0f + (ratio-1.0f)*clampf(over/12.0f,0,1);
+-    return ratio;
+-}
+ float transfer(const Params& p, float inputDb) noexcept {
+     const float over=inputDb-p.threshold;
+     float knee=clampf(p.knee,0,24);
+-    if(p.style==1) knee*=.72f; else if(p.style==2) knee*=1.25f; else if(p.style==3) knee*=1.4f;
+-    const float r=ratioAt(p, std::max(0.0f,over));
+-    const float slope=1.0f-1.0f/r;
++    const float slope=1.0f-1.0f/clampf(p.ratio,1,20);
++    if(p.style==3) {
++        // Integrate a linear GR slope. Output slope stays in [1/ratio, 1].
++        const float span=12.f+.5f*knee;
++        const float x=std::max(0.f,over+.5f*knee);
++        const float area=x<span ? .5f*x*x/span : x-.5f*span;
++        return std::min(p.range,slope*area);
++    }
++    if(p.style==1) knee*=.72f; else if(p.style==2) knee*=1.25f;
+     float gr=0;
+     if (knee>0 && over > -knee*0.5f && over < knee*0.5f) {
+         const float x=over+knee*0.5f;
+@@ -52,11 +37,32 @@
+ 
+ float reduction(const Params& p, float db) noexcept { return transfer(p, db); }
+ 
++// RBJ low/high-pass biquads, Q = 1/sqrt(2). Coefficients shared by the two keys.
++void Engine::Filter::tune(double hz,double rate,bool high) noexcept {
++    hz=std::min(hz,.49*rate);
++    if(frequency==hz) return;
++    frequency=hz;
++    const double w=6.283185307179586*hz/rate;
++    const double c=std::cos(w), alpha=std::sin(w)*.7071067811865476;
++    const double norm=1/(1+alpha);
++    b0=b2=.5*(high?1+c:1-c)*norm;
++    b1=(high?-2:2)*b0;
++    a1=-2*c*norm;
++    a2=(1-alpha)*norm;
++}
++float Engine::Filter::tick(float x,BiquadState& state) const noexcept {
++    const double y=b0*x+state.z1;
++    state.z1=b1*x-a1*y+state.z2;
++    state.z2=b2*x-a2*y;
++    return float(y);
++}
++
+ void Engine::prepare(double sampleRate) noexcept {
+     sampleRate_=std::max(8000.0,sampleRate);
+     reset();
+ }
+ void Engine::reset() noexcept {
++    hp_={}; lp_={}; dryPower_=wetPower_=0;
+     channel_={}; smoothed_=Params{}; initialized_=false;
+     bypassMix_=listenMix_=autoMix_=colour_=0;
+     power_=envelope_=memory_=autoDb_=0;
+@@ -98,9 +104,14 @@
+         for(int c=0;c<channels;++c) inputPeak=std::max(inputPeak,std::abs(audio[c][i]));
+         // A stereo key can drive a mono track. A mono key is mirrored for stereo monitoring.
+         const int keys=target.external ? std::clamp(sideChannels,1,2) : channels;
++        if(p.hpOn) hp_.tune(p.hp,sampleRate_,true);
++        if(p.lpOn) lp_.tune(p.lp,sampleRate_,false);
+         for(int c=0;c<keys;++c){
+             const float key=target.external ? (side && c<sideChannels && side[c] ? side[c][i] : 0.f) : audio[c][i];
+-            det[c]=detectorFilter(key,channel_[c],p,sampleRate_);
++            auto& state=channel_[c];
++            det[c]=key;
++            if(p.hpOn) det[c]=hp_.tick(det[c],state.hp); else state.hp={};
++            if(p.lpOn) det[c]=lp_.tick(det[c],state.lp); else state.lp={};
+             keyPeak=std::max(keyPeak,std::abs(det[c]));
+         }
+         if(keys==1) det[1]=det[0];
+@@ -119,9 +130,18 @@
+         } else if(p.style==3){ attack*=1.35f; release*=1.35f; }
+         envelope_+=(wanted-envelope_)*(1-coeff(wanted>envelope_?attack:release,sampleRate_));
+         const float gr=float(envelope_);
+-        if(target.autoGain && !target.bypass && inputPeak>.00031623f)
+-            autoDb_+=(clampf(gr*.48f,0,12)-autoDb_)*autoStep;
+-        const float gain=dbToAmp(-gr+float(autoDb_)*autoMix_+p.makeup);
++        // Estimate energy lost on the wet path before manual gain and Mix.
++        // Freeze both accumulators and the correction while the programme is silent.
++        const float attenuation=dbToAmp(-gr);
++        if(target.autoGain && !target.bypass && inputPeak>.00031623f) {
++            double energy=0;
++            for(int c=0;c<channels;++c) energy+=double(audio[c][i])*audio[c][i];
++            dryPower_+=(energy-dryPower_)*autoStep;
++            wetPower_+=(energy*attenuation*attenuation-wetPower_)*autoStep;
++            const double correction=10*std::log10(dryPower_/std::max(wetPower_,1e-20));
++            autoDb_+=(std::clamp(correction,0.,12.)-autoDb_)*autoStep;
++        }
++        const float gain=attenuation*dbToAmp(float(autoDb_)*autoMix_+p.makeup);
+         const float outGain=dbToAmp(p.output);
+         const float amount=colour_*clampf(gr/12,0,1);
+         for(int c=0;c<channels;++c){
+--- engine/Engine.h	2027-01-01 11:09:59
++++ engine/Engine.h	2027-01-01 11:11:12
+@@ -14,11 +14,18 @@
+  void reset() noexcept;
+  Meter process(float* const* audio,int channels,const float* const* side,int sideChannels,int samples,const Params&) noexcept;
+ private:
+- struct BiquadState { float z1=0, z2=0; };
++ struct BiquadState { double z1=0, z2=0; };
+  struct ChannelState {
+-  BiquadState hp1{}, hp2{}, lp1{}, lp2{};
++  BiquadState hp{}, lp{};
+ 
+  };
++ struct Filter {
++  double frequency=-1, b0=0,b1=0,b2=0,a1=0,a2=0;
++  void tune(double hz,double rate,bool high) noexcept;
++  float tick(float x,BiquadState&) const noexcept;
++ };
++ Filter hp_,lp_;
++ double dryPower_=0,wetPower_=0;
+  std::array<ChannelState,2> channel_{};
+  double sampleRate_=44100.0;
+  Params smoothed_{};
